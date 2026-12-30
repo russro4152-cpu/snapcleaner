@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Snap İstek Temizleyici</string>
+    <string name="accessibility_service_label">Snap İstek Temizleyici Servisi</string>
+    <string name="accessibility_service_description">Snapchat Son Eklenenler ekranında en eski gönderilmiş isteklerden başlayarak otomatik temizlik yapar.</string>
+</resources>
