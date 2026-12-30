@@ -393,16 +393,9 @@ class SnapchatCleanerService : AccessibilityService() {
         return false
     }
 
-    private fun tapNodeOrCenter(node: AccessibilityNodeInfo, rect: Rect) {
-        var cur: AccessibilityNodeInfo? = node
-        var depth = 0
-        while (cur != null && depth < 4) {
-            if (cur.isClickable && cur.isEnabled) {
-                if (cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
-            }
-            cur = cur.parent
-            depth++
-        }
+    private fun tapNodeOrCenter(@Suppress("UNUSED_PARAMETER") node: AccessibilityNodeInfo, rect: Rect) {
+        // Snapchat'in ozel alt menuleri ACTION_CLICK'i sessizce yutabildigi icin
+        // her zaman gercek parmak dokunusu (dispatchGesture) kullaniyoruz.
         tapPoint(rect.exactCenterX(), rect.exactCenterY())
     }
 
