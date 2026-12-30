@@ -27,6 +27,9 @@ class SnapchatCleanerService : AccessibilityService() {
     private var profileStepAttempts = 0
     private var lastClickTimeMs = 0L
     private var minCooldownMs = 1000L
+    private var blockClicksForCurrentPerson = 0
+    private var waitingForListReturn = false
+    private var waitForListTicks = 0
 
     companion object {
         private const val TAG = "SnapCleaner"
@@ -143,6 +146,9 @@ class SnapchatCleanerService : AccessibilityService() {
         profileStepAttempts = 0
         lastClickTimeMs = 0L
         minCooldownMs = 1000L
+        blockClicksForCurrentPerson = 0
+        waitingForListReturn = false
+        waitForListTicks = 0
         handler.removeCallbacks(tickRunnable)
         tickScheduled = false
         scheduleNextTick(500)
@@ -151,6 +157,9 @@ class SnapchatCleanerService : AccessibilityService() {
     private fun stopLoop() {
         openedProfile = false
         profileStepAttempts = 0
+        blockClicksForCurrentPerson = 0
+        waitingForListReturn = false
+        waitForListTicks = 0
         handler.removeCallbacks(tickRunnable)
         tickScheduled = false
     }
@@ -200,17 +209,61 @@ class SnapchatCleanerService : AccessibilityService() {
     }
 
     private fun handleCleaningFromBottom(root: AccessibilityNodeInfo) {
-        // 1. Öncelik: Herhangi bir menüde veya onay penceresinde tam "Engelle" / "Block" (tüm ağaçta ara)
-        if (findAndTapExactBlock(root)) {
-            removedCount++
+        val backOnCleanList = isOnRecentlyAddedList(root) && !isPopupMenuOpen(root) && !hasExactBlockButton(root)
+
+        // 0. En son onay "Engelle" butonuna basıldıysa LİSTE EKRANINA dönene kadar HİÇBİR şeye basma
+        if (waitingForListReturn) {
+            if (backOnCleanList) {
+                waitingForListReturn = false
+                openedProfile = false
+                profileStepAttempts = 0
+                blockClicksForCurrentPerson = 0
+                waitForListTicks = 0
+                markClick(900L)
+                Log.d(TAG, "Liste ekranina donuldu, sonraki kisiye geciliyor.")
+            } else {
+                waitForListTicks++
+                Log.d(TAG, "Liste ekranina donulmesi bekleniyor ($waitForListTicks)...")
+                if (waitForListTicks >= 7) {
+                    // Uzun süre listeye dönmezse kilitlenmeyi önle
+                    waitingForListReturn = false
+                    openedProfile = false
+                    blockClicksForCurrentPerson = 0
+                    waitForListTicks = 0
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    markClick(1000L)
+                }
+            }
+            return
+        }
+
+        // Eğer tek "Engelle" tıklamasıyla doğrudan listeye dönüldüyse sayacı sıfırla
+        if (blockClicksForCurrentPerson > 0 && backOnCleanList) {
+            blockClicksForCurrentPerson = 0
+            openedProfile = false
+            profileStepAttempts = 0
+        }
+
+        // 1. Öncelik: Menüde (#1) veya onay penceresinde (#2) tam "Engelle" / "Block"
+        // Aynı kişi için EN FAZLA 2 kez (menü + onay) tıklanabilir; ardından liste dönene kadar kilitlenir.
+        if (blockClicksForCurrentPerson < 2 && findAndTapExactBlock(root)) {
+            blockClicksForCurrentPerson++
             openedProfile = true
             profileStepAttempts = 0
-            markClick(2000L)
+            if (blockClicksForCurrentPerson >= 2) {
+                removedCount++
+                waitingForListReturn = true
+                waitForListTicks = 0
+                Log.d(TAG, "Onay Engelle tiklandi; liste ekranina donulmesi bekleniyor.")
+                markClick(1200L)
+            } else {
+                markClick(1000L)
+            }
             return
         }
 
         // 2. Öncelik: "Bildir veya Engelle" / "Bildir ve Engelle" butonu
-        if (findAndClickBottomMost(root, reportOrBlockLabels, exactMatch = false)) {
+        if (blockClicksForCurrentPerson == 0 && findAndClickBottomMost(root, reportOrBlockLabels, exactMatch = false)) {
             openedProfile = true
             profileStepAttempts = 0
             markClick(1000L)
@@ -226,16 +279,20 @@ class SnapchatCleanerService : AccessibilityService() {
         // 4. Diğer onay butonları
         if (findAndClickBottomMost(root, confirmLabels, exactMatch = true)) {
             removedCount++
+            waitingForListReturn = true
+            waitForListTicks = 0
+            blockClicksForCurrentPerson = 0
             openedProfile = false
             profileStepAttempts = 0
-            markClick(1000L)
+            markClick(1200L)
             return
         }
 
-        // Engelleme sonrası "Son Eklenenler" listesine geri dönüldüyse profil modunu hemen sıfırla
-        if (openedProfile && isOnRecentlyAddedList(root)) {
+        // Liste ekranına döndüysek sıradaki kişiyi seçmeye hazırız
+        if (openedProfile && backOnCleanList) {
             openedProfile = false
             profileStepAttempts = 0
+            blockClicksForCurrentPerson = 0
             Log.d(TAG, "Son Eklenenler listesine donuldu, siradaki kisi seciliyor.")
         }
 
@@ -245,6 +302,7 @@ class SnapchatCleanerService : AccessibilityService() {
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 openedProfile = false
                 profileStepAttempts = 0
+                blockClicksForCurrentPerson = 0
                 markClick(1000L)
                 return
             }
@@ -254,11 +312,19 @@ class SnapchatCleanerService : AccessibilityService() {
         if (tapBottomMostPersonText(root)) {
             openedProfile = true
             profileStepAttempts = 0
+            blockClicksForCurrentPerson = 0
+            waitingForListReturn = false
             markClick(1000L)
             return
         }
 
         Log.d(TAG, "Listede hedef kisi metni bulunamadi, bekleniyor.")
+    }
+
+    private fun hasExactBlockButton(root: AccessibilityNodeInfo): Boolean {
+        val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
+        collectExactBlockNodes(root, candidates)
+        return candidates.isNotEmpty()
     }
 
     private fun findAndTapExactBlock(root: AccessibilityNodeInfo): Boolean {
