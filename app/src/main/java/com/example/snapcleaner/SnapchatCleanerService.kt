@@ -205,7 +205,7 @@ class SnapchatCleanerService : AccessibilityService() {
             removedCount++
             openedProfile = true
             profileStepAttempts = 0
-            markClick(1500L)
+            markClick(2000L)
             return
         }
 
