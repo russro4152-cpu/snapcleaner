@@ -24,6 +24,7 @@ class SnapchatCleanerService : AccessibilityService() {
     private var unchangedScrollCount = 0
     private var openedProfile = false
     private var profileStepAttempts = 0
+    
 
     companion object {
         private const val TAG = "SnapCleaner"
@@ -150,7 +151,11 @@ class SnapchatCleanerService : AccessibilityService() {
         tickScheduled = true
         handler.postDelayed(tickRunnable, delayMs)
     }
-
+    val elapsed = System.currentTimeMillis() - lastClickTimeMs
+            if (elapsed < minCooldownMs) {
+                scheduleNextTick(minCooldownMs - elapsed)
+                return
+            }
     private fun processCurrentScreen(root: AccessibilityNodeInfo) {
         when (mode) {
             Mode.SCROLLING_TO_BOTTOM -> handleScrollToBottom(root)
@@ -162,7 +167,7 @@ class SnapchatCleanerService : AccessibilityService() {
         val currentSignature = buildScreenSignature(root)
         if (currentSignature == lastScrollSignature && currentSignature.isNotEmpty()) {
             unchangedScrollCount++
-            if (unchangedScrollCount >= 3) {
+            if (unchangedScrollCount >= 1) {
                 mode = Mode.CLEANING_FROM_BOTTOM
                 unchangedScrollCount = 0
                 openedProfile = false
@@ -188,6 +193,8 @@ class SnapchatCleanerService : AccessibilityService() {
         // 1. Öncelik: Açılan "Şikayet et / Engelle" menüsündeki veya onay penceresindeki "Engelle" (alttaki)
         if (findAndClickBottomMost(root, exactBlockLabels, exactMatch = true)) {
             removedCount++
+            lastClickTimeMs = System.currentTimeMillis()
+            minCooldownMs = 800L
             openedProfile = false
             profileStepAttempts = 0
             return
