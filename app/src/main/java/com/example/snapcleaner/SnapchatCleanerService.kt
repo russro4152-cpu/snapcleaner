@@ -9,6 +9,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.Locale
 import kotlin.random.Random
 
 class SnapchatCleanerService : AccessibilityService() {
@@ -199,14 +200,16 @@ class SnapchatCleanerService : AccessibilityService() {
     }
 
     private fun handleCleaningFromBottom(root: AccessibilityNodeInfo) {
-        if (findAndClickBottomMost(root, exactBlockLabels, exactMatch = true)) {
+        // 1. Öncelik: Herhangi bir menüde veya onay penceresinde tam "Engelle" / "Block" (tüm ağaçta ara)
+        if (findAndTapExactBlock(root)) {
             removedCount++
-            openedProfile = false
+            openedProfile = true
             profileStepAttempts = 0
             markClick(1500L)
             return
         }
 
+        // 2. Öncelik: "Bildir veya Engelle" / "Bildir ve Engelle" butonu
         if (findAndClickBottomMost(root, reportOrBlockLabels, exactMatch = false)) {
             openedProfile = true
             profileStepAttempts = 0
@@ -214,6 +217,13 @@ class SnapchatCleanerService : AccessibilityService() {
             return
         }
 
+        // 3. Eğer menü (Sohbeti sil / Bildir / Şikayet et / İptal) açıksa ASLA alttaki satıra dokunma
+        if (isPopupMenuOpen(root)) {
+            Log.d(TAG, "Secenek menusu acik, sadece Engelle bekleniyor.")
+            return
+        }
+
+        // 4. Diğer onay butonları
         if (findAndClickBottomMost(root, confirmLabels, exactMatch = true)) {
             removedCount++
             openedProfile = false
@@ -222,15 +232,16 @@ class SnapchatCleanerService : AccessibilityService() {
             return
         }
 
+        // Engelleme sonrası "Son Eklenenler" listesine geri dönüldüyse profil modunu hemen sıfırla
+        if (openedProfile && isOnRecentlyAddedList(root)) {
+            openedProfile = false
+            profileStepAttempts = 0
+            Log.d(TAG, "Son Eklenenler listesine donuldu, siradaki kisi seciliyor.")
+        }
+
         if (openedProfile) {
             profileStepAttempts++
-            if (profileStepAttempts == 2) {
-                if (clickTopRightMoreButton(root)) {
-                    markClick(1000L)
-                }
-                return
-            }
-            if (profileStepAttempts >= 4) {
+            if (profileStepAttempts >= 3) {
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 openedProfile = false
                 profileStepAttempts = 0
@@ -248,6 +259,69 @@ class SnapchatCleanerService : AccessibilityService() {
         }
 
         Log.d(TAG, "Listede hedef kisi metni bulunamadi, bekleniyor.")
+    }
+
+    private fun findAndTapExactBlock(root: AccessibilityNodeInfo): Boolean {
+        val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
+        collectExactBlockNodes(root, candidates)
+        if (candidates.isEmpty()) return false
+
+        // Menüde veya onay penceresinde birden fazla varsa en alttaki "Engelle" butonunu seç
+        val (node, r) = candidates.maxByOrNull { it.second.bottom } ?: return false
+        tapPoint(r.exactCenterX(), r.exactCenterY())
+        return true
+    }
+
+    private fun collectExactBlockNodes(
+        node: AccessibilityNodeInfo?,
+        out: MutableList<Pair<AccessibilityNodeInfo, Rect>>
+    ) {
+        if (node == null) return
+        val rawText = node.text?.toString()?.trim()?.lowercase(Locale("tr", "TR")) ?: ""
+        val rawDesc = node.contentDescription?.toString()?.trim()?.lowercase(Locale("tr", "TR")) ?: ""
+
+        val forbidden = listOf("bildir", "sohbet", "şikayet", "sikayet", "iptal", "report", "delete", "clear", "cancel")
+        val textOk = (rawText == "engelle" || rawText == "block") && forbidden.none { rawText.contains(it) }
+        val descOk = (rawDesc == "engelle" || rawDesc == "block") && forbidden.none { rawDesc.contains(it) }
+
+        if (textOk || descOk) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            if (r.width() > 0 && r.height() > 0) {
+                out.add(node to r)
+            }
+        }
+        for (i in 0 until node.childCount) {
+            collectExactBlockNodes(node.getChild(i), out)
+        }
+    }
+
+    private fun isPopupMenuOpen(node: AccessibilityNodeInfo?): Boolean {
+        if (node == null) return false
+        val t = node.text?.toString()?.lowercase(Locale("tr", "TR")) ?: ""
+        val d = node.contentDescription?.toString()?.lowercase(Locale("tr", "TR")) ?: ""
+        val menuKeywords = listOf("sohbeti sil", "sohbeti temizle", "şikayet et", "delete chat", "clear chat", "iptal et")
+        if (menuKeywords.any { t.contains(it) || d.contains(it) }) {
+            return true
+        }
+        for (i in 0 until node.childCount) {
+            if (isPopupMenuOpen(node.getChild(i))) return true
+        }
+        return false
+    }
+
+    private fun isOnRecentlyAddedList(node: AccessibilityNodeInfo?): Boolean {
+        if (node == null) return false
+        val t = node.text?.toString()?.trim()?.lowercase(Locale("tr", "TR")) ?: ""
+        val d = node.contentDescription?.toString()?.trim()?.lowercase(Locale("tr", "TR")) ?: ""
+        if (t.contains("son eklenenler") || t.contains("recently added") ||
+            d.contains("son eklenenler") || d.contains("recently added")) {
+            return true
+        }
+        for (i in 0 until node.childCount) {
+            if (isOnRecentlyAddedList(node.getChild(i))) return true
+        }
+        return false
     }
 
     private fun tapBottomMostPersonText(root: AccessibilityNodeInfo): Boolean {
@@ -278,7 +352,9 @@ class SnapchatCleanerService : AccessibilityService() {
         if (node == null) return
         val text = node.text?.toString()?.trim()
         if (!text.isNullOrEmpty() && text.length >= 2) {
-            val isIgnored = ignoredListTexts.any { text.equals(it, ignoreCase = true) }
+            val lower = text.lowercase(Locale("tr", "TR"))
+            val forbiddenContains = listOf("sohbeti sil", "bildir", "şikayet", "sikayet", "engelle", "iptal", "delete chat", "clear chat", "cancel")
+            val isIgnored = ignoredListTexts.any { text.equals(it, ignoreCase = true) } || forbiddenContains.any { lower.contains(it) }
             if (!isIgnored) {
                 val r = Rect()
                 node.getBoundsInScreen(r)
