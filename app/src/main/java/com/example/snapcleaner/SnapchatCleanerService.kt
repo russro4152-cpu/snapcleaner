@@ -65,8 +65,8 @@ class SnapchatCleanerService : AccessibilityService() {
     )
 
     // Kişiye tıklayınca çıkan "Bildir veya Engelle" butonu
-    private val reportOrBlockLabels = listOf(
-        "Bildir veya Engelle", "Report or Block"
+   private val reportOrBlockLabels = listOf(
+        "Bildir veya Engelle", "Bildir ve Engelle", "Report or Block", "Report and Block"
     )
 
     // Diğer olası onay butonları
