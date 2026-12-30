@@ -59,23 +59,33 @@ class SnapchatCleanerService : AccessibilityService() {
         }
     }
 
-    // Açılan menüde alttaki "Engelle" seçeneği ve onay butonları (TAM eşleşme - "Şikayet et"e dokunmaz)
+    // Açılan menüde alttaki "Engelle" seçeneği ve onay butonu (tam eşleşme)
     private val exactBlockLabels = listOf(
         "Engelle", "Block"
     )
 
-    // İlk çıkan "Bildir veya Engelle" butonu
+    // Kişiye tıklayınca çıkan "Bildir veya Engelle" butonu
     private val reportOrBlockLabels = listOf(
         "Bildir veya Engelle", "Report or Block"
     )
 
-    // Diğer olası onay/kaldırma butonları
+    // Diğer olası onay butonları
     private val confirmLabels = listOf(
         "Çıkar", "Kaldır", "Evet", "Remove", "Yes", "İsteği İptal Et", "Cancel Request"
     )
 
     private val moreMenuDescriptions = listOf(
         "Diğer", "Daha fazla", "Seçenekler", "Menü", "More", "Options", "Menu"
+    )
+
+    // Kişi adı sanılmaması için yoksayılan başlık/sekme kelimeleri
+    private val ignoredListTexts = listOf(
+        "Son Eklenenler", "Recently Added", "Arkadaş Ekle", "Add Friends",
+        "Hızlı Ekle", "Quick Add", "Ara", "Search", "Sohbet", "Chat",
+        "Hikayeler", "Stories", "Spotlight", "Harita", "Map",
+        "Tümünü Gör", "View All", "Abonelikler", "Subscriptions",
+        "Eklenenler", "Beni Ekleyenler", "Added Me", "Yoksay", "Ignore",
+        "Kabul Et", "Accept", "Şikayet et", "Report"
     )
 
     private val tickRunnable = object : Runnable {
@@ -95,8 +105,8 @@ class SnapchatCleanerService : AccessibilityService() {
             if (isRunning) {
                 val nextDelay = when {
                     mode == Mode.SCROLLING_TO_BOTTOM -> Random.nextLong(700, 1100)
-                    openedProfile -> Random.nextLong(900, 1350)
-                    else -> Random.nextLong(1200, 1900)
+                    openedProfile -> Random.nextLong(950, 1450)
+                    else -> Random.nextLong(1250, 1950)
                 }
                 scheduleNextTick(nextDelay)
             }
@@ -198,7 +208,7 @@ class SnapchatCleanerService : AccessibilityService() {
             return
         }
 
-        // 4. Kişi profili/penceresi açıldıysa "Bildir veya Engelle"nin yüklenmesini bekle, gerekirse 3 nokta dene
+        // 4. Kişiye tıklandıktan sonra pencerenin/menünün açılmasını bekle
         if (openedProfile) {
             profileStepAttempts++
             if (profileStepAttempts == 2) {
@@ -214,20 +224,57 @@ class SnapchatCleanerService : AccessibilityService() {
             return
         }
 
-        // 5. Listede en alttaki kişiye tıkla
-        if (clickBottomMostPersonRow(root)) {
+        // 5. En alttaki kişinin adına/metnine doğrudan gerçek dokunuş yap
+        if (tapBottomMostPersonText(root)) {
             openedProfile = true
             profileStepAttempts = 0
             return
         }
 
-        // 6. Ekranda satır kalmadıysa yukarı (daha yeniye) kaydır
-        val scrollable = findScrollableNode(root)
-        if (scrollable != null) {
-            val scrolled = scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
-            if (!scrolled) performSwipe(scrollDown = false)
-        } else {
-            performSwipe(scrollDown = false)
+        // Güvenlik: Listede hiç kişi metni yoksa yukarı kaydırıp sayfa yenileme yapma, yalnızca bekle
+        Log.d(TAG, "Listede hedef kisi metni bulunamadi, bekleniyor.")
+    }
+
+    private fun tapBottomMostPersonText(root: AccessibilityNodeInfo): Boolean {
+        val dm = resources.displayMetrics
+        val minTop = (dm.heightPixels * 0.17f).toInt()
+        val maxBottom = (dm.heightPixels * 0.87f).toInt()
+        val maxLeft = (dm.widthPixels * 0.72f).toInt()
+
+        val candidates = mutableListOf<Pair<String, Rect>>()
+        collectVisibleTextNodes(root, minTop, maxBottom, maxLeft, candidates)
+
+        if (candidates.isEmpty()) return false
+
+        // Ekranın en altındaki (en büyük bottom değeri) kişi satırını seç
+        val (_, targetRect) = candidates.maxByOrNull { it.second.bottom } ?: return false
+        val tapX = dm.widthPixels * 0.40f
+        val tapY = targetRect.exactCenterY()
+        tapPoint(tapX, tapY)
+        return true
+    }
+
+    private fun collectVisibleTextNodes(
+        node: AccessibilityNodeInfo?,
+        minTop: Int,
+        maxBottom: Int,
+        maxLeft: Int,
+        out: MutableList<Pair<String, Rect>>
+    ) {
+        if (node == null) return
+        val text = node.text?.toString()?.trim()
+        if (!text.isNullOrEmpty() && text.length >= 2) {
+            val isIgnored = ignoredListTexts.any { text.equals(it, ignoreCase = true) }
+            if (!isIgnored) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (r.top >= minTop && r.bottom <= maxBottom && r.left <= maxLeft && r.width() > 20 && r.height() > 15) {
+                    out.add(text to r)
+                }
+            }
+        }
+        for (i in 0 until node.childCount) {
+            collectVisibleTextNodes(node.getChild(i), minTop, maxBottom, maxLeft, out)
         }
     }
 
@@ -242,7 +289,7 @@ class SnapchatCleanerService : AccessibilityService() {
         for (node in candidates) {
             val desc = node.contentDescription?.toString()?.trim() ?: ""
             if (moreMenuDescriptions.any { desc.contains(it, ignoreCase = true) }) {
-                if (clickNodeOrParent(node)) return true
+                return clickOrTapNode(node)
             }
         }
 
@@ -251,7 +298,7 @@ class SnapchatCleanerService : AccessibilityService() {
             n.getBoundsInScreen(r)
             r.right
         }
-        return best != null && clickNodeOrParent(best)
+        return best != null && clickOrTapNode(best)
     }
 
     private fun collectTopRightClickable(
@@ -268,56 +315,6 @@ class SnapchatCleanerService : AccessibilityService() {
         }
         for (i in 0 until node.childCount) {
             collectTopRightClickable(node.getChild(i), minX, maxY, out)
-        }
-    }
-
-    private fun clickBottomMostPersonRow(root: AccessibilityNodeInfo): Boolean {
-        val dm = resources.displayMetrics
-        val minTop = (dm.heightPixels * 0.16f).toInt()
-        val maxBottom = (dm.heightPixels * 0.90f).toInt()
-        val minWidth = (dm.widthPixels * 0.55f).toInt()
-        val minRowHeight = (dm.density * 48f).toInt()
-        val maxRowHeight = (dm.density * 140f).toInt()
-
-        val scrollable = findScrollableNode(root) ?: root
-        val rows = mutableListOf<Pair<AccessibilityNodeInfo, Int>>()
-        collectPersonRows(scrollable, minTop, maxBottom, minWidth, minRowHeight, maxRowHeight, rows)
-
-        val sorted = rows.sortedByDescending { it.second }
-        for ((row, _) in sorted) {
-            if (clickNodeOrParent(row)) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private fun collectPersonRows(
-        node: AccessibilityNodeInfo?,
-        minTop: Int,
-        maxBottom: Int,
-        minWidth: Int,
-        minRowHeight: Int,
-        maxRowHeight: Int,
-        out: MutableList<Pair<AccessibilityNodeInfo, Int>>
-    ) {
-        if (node == null) return
-        val r = Rect()
-        node.getBoundsInScreen(r)
-
-        if (node.isClickable && node.isEnabled &&
-            !node.isScrollable &&
-            r.top >= minTop &&
-            r.bottom <= maxBottom &&
-            r.width() >= minWidth &&
-            r.height() in minRowHeight..maxRowHeight
-        ) {
-            out.add(node to r.bottom)
-            return
-        }
-
-        for (i in 0 until node.childCount) {
-            collectPersonRows(node.getChild(i), minTop, maxBottom, minWidth, minRowHeight, maxRowHeight, out)
         }
     }
 
@@ -348,25 +345,37 @@ class SnapchatCleanerService : AccessibilityService() {
             }
         }
 
-        // En büyük bottom değeri = ekranın en altındaki seçenek ("Engelle")
         val sorted = candidates.sortedByDescending { it.second }
         for ((node, _) in sorted) {
-            if (clickNodeOrParent(node)) {
+            if (clickOrTapNode(node)) {
                 return true
             }
         }
         return false
     }
 
-    private fun clickNodeOrParent(node: AccessibilityNodeInfo?): Boolean {
+    private fun clickOrTapNode(node: AccessibilityNodeInfo?): Boolean {
+        if (node == null) return false
+
+        // Önce klasik tıklamayı dene
         var current = node
         var depth = 0
         while (current != null && depth < 4) {
             if (current.isClickable && current.isEnabled) {
-                return current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
             }
             current = current.parent
             depth++
+        }
+
+        // Snapchat özel butonları ACTION_CLICK'i yoksayarsa doğrudan koordinatına dokun
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        if (r.width() > 0 && r.height() > 0) {
+            tapPoint(r.exactCenterX(), r.exactCenterY())
+            return true
         }
         return false
     }
@@ -396,6 +405,14 @@ class SnapchatCleanerService : AccessibilityService() {
         for (i in 0 until node.childCount) {
             collectTexts(node.getChild(i), sb, depth + 1)
         }
+    }
+
+    private fun tapPoint(x: Float, y: Float) {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 90))
+            .build()
+        dispatchGesture(gesture, null, null)
     }
 
     private fun performSwipe(scrollDown: Boolean) {
