@@ -34,16 +34,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         val tvInfo = TextView(this).apply {
-            text = "1. Erişilebilirlik iznini aç.
-" +
-                "2. Başlat'a bas.
-" +
-                "3. Snapchat > Profil > Arkadaş Ekle > (⋮) > Son Eklenenler ekranını aç.
-
-" +
+            text = "1. Erişilebilirlik iznini aç.\n" +
+                "2. Başlat'a bas.\n" +
+                "3. Snapchat > Profil > Arkadaş Ekle > (⋮) > Son Eklenenler ekranını aç.\n\n" +
                 "Uygulama önce listenin en altına iner, ardından en eski isteklerden başlayarak yukarı doğru temizler."
             textSize = 14f
             setPadding(0, 0, 0, 32)
+        }
         }
 
         tvStatus = TextView(this).apply {
