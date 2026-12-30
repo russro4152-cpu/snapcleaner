@@ -25,7 +25,7 @@ class SnapchatCleanerService : AccessibilityService() {
     private var openedProfile = false
     private var profileStepAttempts = 0
     private var lastClickTimeMs = 0L
-    private var minCooldownMs = 550L
+    private var minCooldownMs = 1000L
 
     companion object {
         private const val TAG = "SnapCleaner"
@@ -110,8 +110,8 @@ class SnapchatCleanerService : AccessibilityService() {
             if (isRunning) {
                 val nextDelay = when {
                     mode == Mode.SCROLLING_TO_BOTTOM -> Random.nextLong(650, 1000)
-                    openedProfile -> Random.nextLong(750, 1100)
-                    else -> Random.nextLong(900, 1400)
+                    openedProfile -> Random.nextLong(1050, 1300)
+                    else -> Random.nextLong(1050, 1350)
                 }
                 scheduleNextTick(nextDelay)
             }
@@ -130,7 +130,7 @@ class SnapchatCleanerService : AccessibilityService() {
         if (!isRunning) return
         if (event?.packageName?.toString() == SNAP_PACKAGE && !tickScheduled) {
             val elapsed = System.currentTimeMillis() - lastClickTimeMs
-            val wait = if (elapsed < minCooldownMs) minCooldownMs - elapsed else 450L
+            val wait = if (elapsed < minCooldownMs) minCooldownMs - elapsed else 1000L
             scheduleNextTick(wait)
         }
     }
@@ -141,7 +141,7 @@ class SnapchatCleanerService : AccessibilityService() {
         openedProfile = false
         profileStepAttempts = 0
         lastClickTimeMs = 0L
-        minCooldownMs = 550L
+        minCooldownMs = 1000L
         handler.removeCallbacks(tickRunnable)
         tickScheduled = false
         scheduleNextTick(500)
@@ -203,14 +203,14 @@ class SnapchatCleanerService : AccessibilityService() {
             removedCount++
             openedProfile = false
             profileStepAttempts = 0
-            markClick(800L)
+            markClick(1500L)
             return
         }
 
         if (findAndClickBottomMost(root, reportOrBlockLabels, exactMatch = false)) {
             openedProfile = true
             profileStepAttempts = 0
-            markClick(550L)
+            markClick(1000L)
             return
         }
 
@@ -218,7 +218,7 @@ class SnapchatCleanerService : AccessibilityService() {
             removedCount++
             openedProfile = false
             profileStepAttempts = 0
-            markClick(650L)
+            markClick(1000L)
             return
         }
 
@@ -226,7 +226,7 @@ class SnapchatCleanerService : AccessibilityService() {
             profileStepAttempts++
             if (profileStepAttempts == 2) {
                 if (clickTopRightMoreButton(root)) {
-                    markClick(550L)
+                    markClick(1000L)
                 }
                 return
             }
@@ -234,7 +234,7 @@ class SnapchatCleanerService : AccessibilityService() {
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 openedProfile = false
                 profileStepAttempts = 0
-                markClick(550L)
+                markClick(1000L)
                 return
             }
             return
@@ -243,7 +243,7 @@ class SnapchatCleanerService : AccessibilityService() {
         if (tapBottomMostPersonText(root)) {
             openedProfile = true
             profileStepAttempts = 0
-            markClick(600L)
+            markClick(1000L)
             return
         }
 
