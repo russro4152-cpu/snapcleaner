@@ -102,7 +102,7 @@ class SnapchatCleanerService : AccessibilityService() {
                 return
             }
 
-            val root = rootInActiveWindow
+            val root = rootInActiveWindow ?: windows?.firstOrNull { it.root?.packageName?.toString() == SNAP_PACKAGE }?.root
             if (root != null && root.packageName?.toString() == SNAP_PACKAGE) {
                 try {
                     processCurrentScreen(root)
@@ -209,7 +209,10 @@ class SnapchatCleanerService : AccessibilityService() {
     }
 
     private fun handleCleaningFromBottom(root: AccessibilityNodeInfo) {
-        val backOnCleanList = isOnRecentlyAddedList(root) && !isPopupMenuOpen(root) && !hasExactBlockButton(root)
+        val allRoots = getAllWindowRoots(root)
+        val popupOpen = allRoots.any { isPopupMenuOpen(it) }
+        val exactBlockVisible = hasExactBlockButton(root)
+        val backOnCleanList = allRoots.any { isOnRecentlyAddedList(it) } && !popupOpen && !exactBlockVisible
 
         // 0. En son onay "Engelle" butonuna basıldıysa LİSTE EKRANINA dönene kadar HİÇBİR şeye basma
         if (waitingForListReturn) {
@@ -247,10 +250,11 @@ class SnapchatCleanerService : AccessibilityService() {
         // 1. Öncelik: Menüde (#1) veya onay penceresinde (#2) tam "Engelle" / "Block"
         // Aynı kişi için EN FAZLA 2 kez (menü + onay) tıklanabilir; ardından liste dönene kadar kilitlenir.
         if (blockClicksForCurrentPerson < 2 && findAndTapExactBlock(root)) {
+            val isConfirmPopup = !allRoots.any { hasMenuWordsWithoutCancel(it) }
             blockClicksForCurrentPerson++
             openedProfile = true
             profileStepAttempts = 0
-            if (blockClicksForCurrentPerson >= 2) {
+            if (blockClicksForCurrentPerson >= 2 || isConfirmPopup) {
                 removedCount++
                 waitingForListReturn = true
                 waitForListTicks = 0
@@ -263,7 +267,7 @@ class SnapchatCleanerService : AccessibilityService() {
         }
 
         // 2. Öncelik: "Bildir veya Engelle" / "Bildir ve Engelle" butonu
-        if (blockClicksForCurrentPerson == 0 && findAndClickBottomMost(root, reportOrBlockLabels, exactMatch = false)) {
+        if (blockClicksForCurrentPerson == 0 && allRoots.any { findAndClickBottomMost(it, reportOrBlockLabels, exactMatch = false) }) {
             openedProfile = true
             profileStepAttempts = 0
             markClick(1000L)
@@ -271,13 +275,13 @@ class SnapchatCleanerService : AccessibilityService() {
         }
 
         // 3. Eğer menü (Sohbeti sil / Bildir / Şikayet et / İptal) açıksa ASLA alttaki satıra dokunma
-        if (isPopupMenuOpen(root)) {
+        if (popupOpen) {
             Log.d(TAG, "Secenek menusu acik, sadece Engelle bekleniyor.")
             return
         }
 
         // 4. Diğer onay butonları
-        if (findAndClickBottomMost(root, confirmLabels, exactMatch = true)) {
+        if (allRoots.any { findAndClickBottomMost(it, confirmLabels, exactMatch = true) }) {
             removedCount++
             waitingForListReturn = true
             waitForListTicks = 0
@@ -323,19 +327,59 @@ class SnapchatCleanerService : AccessibilityService() {
 
     private fun hasExactBlockButton(root: AccessibilityNodeInfo): Boolean {
         val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
-        collectExactBlockNodes(root, candidates)
+        for (wr in getAllWindowRoots(root)) {
+            collectExactBlockNodes(wr, candidates)
+        }
         return candidates.isNotEmpty()
+    }
+
+    private fun getAllWindowRoots(activeRoot: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            val winList = windows
+            if (!winList.isNullOrEmpty()) {
+                for (w in winList) {
+                    val wr = w.root ?: continue
+                    if (wr.packageName?.toString() == SNAP_PACKAGE) {
+                        roots.add(wr)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (roots.isEmpty()) {
+            roots.add(activeRoot)
+        }
+        return roots
     }
 
     private fun findAndTapExactBlock(root: AccessibilityNodeInfo): Boolean {
         val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
-        collectExactBlockNodes(root, candidates)
+        for (wr in getAllWindowRoots(root)) {
+            collectExactBlockNodes(wr, candidates)
+        }
         if (candidates.isEmpty()) return false
 
-        // Menüde veya onay penceresinde birden fazla varsa en alttaki "Engelle" butonunu seç
-        val (node, r) = candidates.maxByOrNull { it.second.bottom } ?: return false
-        tapPoint(r.exactCenterX(), r.exactCenterY())
+        // Önce gerçekten tıklanabilir olan en alttaki "Engelle" butonunu tercih et (başlık metnini atla)
+        val clickableOnly = candidates.filter { isSelfOrParentClickable(it.first) }
+        val pool = if (clickableOnly.isNotEmpty()) clickableOnly else candidates
+        val (targetNode, r) = pool.maxByOrNull { it.second.bottom } ?: return false
+
+        if (!clickOrTapNode(targetNode)) {
+            tapPoint(r.exactCenterX(), r.exactCenterY())
+        }
         return true
+    }
+
+    private fun isSelfOrParentClickable(node: AccessibilityNodeInfo?): Boolean {
+        var cur = node
+        var depth = 0
+        while (cur != null && depth < 3) {
+            if (cur.isClickable && cur.isEnabled) return true
+            cur = cur.parent
+            depth++
+        }
+        return false
     }
 
     private fun collectExactBlockNodes(
@@ -346,9 +390,10 @@ class SnapchatCleanerService : AccessibilityService() {
         val rawText = node.text?.toString()?.trim()?.lowercase(Locale("tr", "TR")) ?: ""
         val rawDesc = node.contentDescription?.toString()?.trim()?.lowercase(Locale("tr", "TR")) ?: ""
 
-        val forbidden = listOf("bildir", "sohbet", "şikayet", "sikayet", "iptal", "report", "delete", "clear", "cancel")
-        val textOk = (rawText == "engelle" || rawText == "block") && forbidden.none { rawText.contains(it) }
-        val descOk = (rawDesc == "engelle" || rawDesc == "block") && forbidden.none { rawDesc.contains(it) }
+        val forbidden = listOf("bildir", "sohbet", "şikayet", "sikayet", "iptal", "report", "delete", "clear", "cancel", "veya", "engelini", "engellen", "istiyor")
+        val allowed = listOf("engelle", "engelle?", "evet, engelle", "block", "block?", "yes, block")
+        val textOk = allowed.contains(rawText) && forbidden.none { rawText.contains(it) }
+        val descOk = allowed.contains(rawDesc) && forbidden.none { rawDesc.contains(it) }
 
         if (textOk || descOk) {
             val r = Rect()
@@ -372,6 +417,18 @@ class SnapchatCleanerService : AccessibilityService() {
         }
         for (i in 0 until node.childCount) {
             if (isPopupMenuOpen(node.getChild(i))) return true
+        }
+        return false
+    }
+
+    private fun hasMenuWordsWithoutCancel(node: AccessibilityNodeInfo?): Boolean {
+        if (node == null) return false
+        val t = node.text?.toString()?.lowercase(Locale("tr", "TR")) ?: ""
+        val d = node.contentDescription?.toString()?.lowercase(Locale("tr", "TR")) ?: ""
+        val words = listOf("sohbeti sil", "sohbeti temizle", "şikayet et", "delete chat", "clear chat")
+        if (words.any { t.contains(it) || d.contains(it) }) return true
+        for (i in 0 until node.childCount) {
+            if (hasMenuWordsWithoutCancel(node.getChild(i))) return true
         }
         return false
     }
