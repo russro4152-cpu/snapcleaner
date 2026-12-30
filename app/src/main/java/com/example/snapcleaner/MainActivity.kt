@@ -41,7 +41,6 @@ class MainActivity : AppCompatActivity() {
             textSize = 14f
             setPadding(0, 0, 0, 32)
         }
-        }
 
         tvStatus = TextView(this).apply {
             textSize = 15f
