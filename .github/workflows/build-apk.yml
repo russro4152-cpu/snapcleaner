@@ -1,45 +1,45 @@
-name
-:
-Build APK
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
 
-Copy path
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-on
-:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
 
-Copy path
+      - uses: android-actions/setup-android@v3
 
-push
-:
+      - name: SDK 35 Kur
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-Copy path
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
 
-branches
-:
-2 öğe
+      - name: APK Derle
+        run: |
+          if [ -f "build.gradle.kts" ]; then
+            gradle assembleDebug --no-daemon
+          elif [ -f "SnapCleanerAndroid/build.gradle.kts" ]; then
+            cd SnapCleanerAndroid && gradle assembleDebug --no-daemon
+          else
+            echo "HATA: build.gradle.kts bulunamadi!"
+            ls -la
+            exit 1
+          fi
 
-Copy path
-workflow_dispatch
-:
-null
-
-Copy path
-
-jobs
-:
-
-Copy path
-
-build
-:
-
-Copy path
-runs-on
-:
-ubuntu-latest
-
-Copy path
-
-steps
-:
-7 öğe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SnapCleaner-debug-apk
+          path: "**/app/build/outputs/apk/debug/app-debug.apk"
