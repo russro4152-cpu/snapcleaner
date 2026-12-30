@@ -29,6 +29,7 @@ class SnapchatCleanerService : AccessibilityService() {
     private var waitingForListReturn = false
     private var waitForListTicks = 0
     private var chatOpenTicks = 0
+    private var exitingSheet2A = false
 
     companion object {
         private const val TAG = "SnapCleaner"
@@ -128,6 +129,7 @@ class SnapchatCleanerService : AccessibilityService() {
         waitingForListReturn = false
         waitForListTicks = 0
         chatOpenTicks = 0
+        exitingSheet2A = false
         handler.removeCallbacks(tickRunnable)
         tickScheduled = false
         scheduleNextTick(500)
@@ -137,6 +139,7 @@ class SnapchatCleanerService : AccessibilityService() {
         waitingForListReturn = false
         waitForListTicks = 0
         chatOpenTicks = 0
+        exitingSheet2A = false
         handler.removeCallbacks(tickRunnable)
         tickScheduled = false
     }
@@ -266,6 +269,20 @@ class SnapchatCleanerService : AccessibilityService() {
             return
         }
 
+        // 3 secenekli menu (2A) gorulduyse liste ekranina donene kadar geri cik
+        if (exitingSheet2A) {
+            if (isListScreen) {
+                exitingSheet2A = false
+                chatOpenTicks = 0
+                markClick(800L)
+                Log.d(TAG, "2A sonrasi listeye donuldu, kisi yeniden secilecek.")
+            } else {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                markClick(750L)
+            }
+            return
+        }
+
         // EKRAN 3: "...engellemek istediğinden emin misin?" -> ortadaki koyu "Engelle" (y ≈ %52.8)
         if (isConfirmScreen) {
             val btn = findExactButton("engelle")
@@ -282,16 +299,13 @@ class SnapchatCleanerService : AccessibilityService() {
             return
         }
 
-        // EKRAN 2A: "Ne yapmak istiyorsun?" -> 1. sıra "Engelle" (y ≈ %70.5)
+        // EKRAN 2A (3 secenekli): Engelle'ye basmadan geri cik ve listeye donup kisiyi yeniden sec
         if (isSheet2A) {
-            val btn = findExactButton("engelle")
-            if (btn != null) {
-                tapNodeOrCenter(btn.first, btn.second)
-            } else {
-                tapPoint(w * 0.50f, h * 0.705f)
-            }
+            exitingSheet2A = true
             chatOpenTicks = 0
-            markClick(950L)
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            markClick(750L)
+            Log.d(TAG, "3 secenekli ekran (2A) algilandi, listeye donuluyor.")
             return
         }
 
